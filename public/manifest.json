@@ -1,10 +1,10 @@
 {
-  "name": "Doodle Grid",
-  "short_name": "Doodles",
+  "name": "Motif",
+  "short_name": "Motif",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fafaf9",
-  "theme_color": "#4534d1",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "/icon-192.png",
