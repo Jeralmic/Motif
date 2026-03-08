@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Doodles" />
+  <meta name="theme-color" content="#fafaf9" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <title>Doodle Grid</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root {
+      height: 100%; width: 100%;
+      overflow: hidden;
+      background: #fafaf9;
+      font-family: 'Courier New', Courier, monospace;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    body { position: fixed; inset: 0; }
+    /* Safe area padding for notched iPhones */
+    .safe-top { padding-top: env(safe-area-inset-top, 12px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 12px); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // ── IndexedDB Storage ──
+    const DB_NAME = 'doodlegrid';
+    const DB_VERSION = 1;
+    const STORE = 'doodles';
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) {
+            db.createObjectStore(STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbGet(key) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const req = store.get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbSet(key, value) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        const store = tx.objectStore(STORE);
+        const req = store.put(value, key);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    // ── Constants ──
+    const INK = '#4534d1';
+    const INK_LIGHT = '#4534d120';
+    const WALLPAPER_BG = '#d4d4d8';
+    const MONTHS = [
+      'January','February','March','April','May','June',
+      'July','August','September','October','November','December'
+    ];
+
+    // ── App ──
+    function App() {
+      const now = new Date();
+      const [year, setYear] = useState(now.getFullYear());
+      const [month, setMonth] = useState(now.getMonth());
+      const [doodles, setDoodles] = useState([]);
+      const [view, setView] = useState('gallery');
+      const [editIndex, setEditIndex] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [exporting, setExporting] = useState(false);
+      const [showDeleteConfirm, setShowDeleteConfirm] = useState(null);
+
+      const canvasRef = useRef(null);
+      const containerRef = useRef(null);
+      const isDrawing = useRef(false);
+      const lastPos = useRef(null);
+      const hasDrawn = useRef(false);
+
+      const storageKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+
+      // Load
+      useEffect(() => {
+        let cancelled = false;
+        async function load() {
+          setLoading(true);
+          try {
+            const data = await dbGet(storageKey);
+            if (!cancelled) setDoodles(data || []);
+          } catch {
+            if (!cancelled) setDoodles([]);
+          }
+          if (!cancelled) setLoading(false);
+        }
+        load();
+        return () => { cancelled = true; };
+      }, [storageKey]);
+
+      // Persist
+      const persist = useCallback(async (updated) => {
+        setDoodles(updated);
+        try { await dbSet(storageKey, updated); } catch (e) { console.error(e); }
+      }, [storageKey]);
+
+      // Save doodle
+      const saveDoodle = useCallback(async () => {
+        const canvas = canvasRef.current;
+        if (!canvas || !hasDrawn.current) {
+          setView('gallery');
+          return;
+        }
+        const dataUrl = canvas.toDataURL('image/png');
+        let updated;
+        if (editIndex !== null) {
+          updated = [...doodles];
+          updated[editIndex] = { data: dataUrl, ts: Date.now() };
+        } else {
+          updated = [...doodles, { data: dataUrl, ts: Date.now() }];
+        }
+        await persist(updated);
+        setEditIndex(null);
+        setView('gallery');
+      }, [doodles, editIndex, persist]);
+
+      // Delete
+      const deleteDoodle = useCallback(async (index) => {
+        const updated = doodles.filter((_, i) => i !== index);
+        await persist(updated);
+        setShowDeleteConfirm(null);
+        if (view === 'draw') { setEditIndex(null); setView('gallery'); }
+      }, [doodles, persist, view]);
+
+      // ── Drawing ──
+      const getPos = (e) => {
+        const canvas = canvasRef.current;
+        const rect = canvas.getBoundingClientRect();
+        const touch = e.touches?.[0] || e.changedTouches?.[0];
+        const clientX = touch ? touch.clientX : e.clientX;
+        const clientY = touch ? touch.clientY : e.clientY;
+        return {
+          x: (clientX - rect.left) * (canvas.width / rect.width),
+          y: (clientY - rect.top) * (canvas.height / rect.height),
+        };
+      };
+
+      const startDraw = (e) => {
+        e.preventDefault();
+        isDrawing.current = true;
+        hasDrawn.current = true;
+        const pos = getPos(e);
+        lastPos.current = pos;
+        const ctx = canvasRef.current.getContext('2d');
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = INK;
+        ctx.fill();
+      };
+
+      const draw = (e) => {
+        e.preventDefault();
+        if (!isDrawing.current) return;
+        const ctx = canvasRef.current.getContext('2d');
+        const pos = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(lastPos.current.x, lastPos.current.y);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        lastPos.current = pos;
+      };
+
+      const endDraw = (e) => {
+        if (e) e.preventDefault();
+        isDrawing.current = false;
+      };
+
+      // Init canvas
+      useEffect(() => {
+        if (view === 'draw' && canvasRef.current) {
+          const canvas = canvasRef.current;
+          const ctx = canvas.getContext('2d');
+          hasDrawn.current = false;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          if (editIndex !== null && doodles[editIndex]) {
+            const img = new Image();
+            img.onload = () => {
+              ctx.drawImage(img, 0, 0);
+              hasDrawn.current = false;
+            };
+            img.src = doodles[editIndex].data;
+          }
+        }
+      }, [view, editIndex]);
+
+      const clearCanvas = () => {
+        const ctx = canvasRef.current.getContext('2d');
+        ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+        hasDrawn.current = true;
+      };
+
+      // Month nav
+      const prevMonth = () => {
+        if (month === 0) { setMonth(11); setYear(y => y - 1); }
+        else setMonth(m => m - 1);
+      };
+      const nextMonth = () => {
+        if (month === 11) { setMonth(0); setYear(y => y + 1); }
+        else setMonth(m => m + 1);
+      };
+
+      // Layout for export
+      function computeLayout(count) {
+        if (count === 0) return { cols: 5, rows: 1 };
+        let bestCols = 5, bestScore = Infinity;
+        for (let c = 4; c <= 12; c++) {
+          const r = Math.ceil(count / c);
+          const ratio = c / r;
+          const score = Math.abs(ratio - 1.3) + (c * r - count) * 0.05;
+          if (score < bestScore) { bestScore = score; bestCols = c; }
+        }
+        return { cols: bestCols, rows: Math.ceil(count / bestCols) };
+      }
+
+      // Export
+      const exportWallpaper = useCallback(() => {
+        if (doodles.length === 0) return;
+        setExporting(true);
+        const W = 1170, H = 2532;
+        const off = document.createElement('canvas');
+        off.width = W; off.height = H;
+        const ctx = off.getContext('2d');
+        ctx.fillStyle = WALLPAPER_BG;
+        ctx.fillRect(0, 0, W, H);
+
+        const topOff = H * 0.26, botPad = H * 0.12, sidePad = 50;
+        const availW = W - sidePad * 2, availH = H - topOff - botPad;
+        const { cols, rows } = computeLayout(doodles.length);
+        const cellSize = Math.min(availW / cols, availH / rows);
+        const gridW = cellSize * cols, gridH = cellSize * rows;
+        const startX = (W - gridW) / 2, startY = topOff + (availH - gridH) / 2;
+
+        let loaded = 0;
+        doodles.forEach((doodle, i) => {
+          const img = new Image();
+          img.onload = () => {
+            const col = i % cols, row = Math.floor(i / cols);
+            const x = startX + col * cellSize, y = startY + row * cellSize;
+            const pad = cellSize * 0.12;
+            ctx.drawImage(img, x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
+            loaded++;
+            if (loaded === doodles.length) finish(off);
+          };
+          img.onerror = () => { loaded++; if (loaded === doodles.length) finish(off); };
+          img.src = doodle.data;
+        });
+
+        function finish(c) {
+          const a = document.createElement('a');
+          a.download = `doodles-${MONTHS[month].toLowerCase()}-${year}.png`;
+          a.href = c.toDataURL('image/png');
+          a.click();
+          setExporting(false);
+        }
+      }, [doodles, month, year]);
+
+      // ── DRAW VIEW ──
+      if (view === 'draw') {
+        return (
+          <div className="safe-top safe-bottom" style={{
+            position: 'fixed', inset: 0, background: '#fafaf9',
+            display: 'flex', flexDirection: 'column', zIndex: 100,
+          }}>
+            {/* Toolbar */}
+            <div style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              padding: '10px 16px', borderBottom: `1px solid ${INK_LIGHT}`,
+              minHeight: 48,
+            }}>
+              <button onClick={() => { setEditIndex(null); setView('gallery'); }}
+                style={btnGhost}>← back</button>
+              <span style={{ fontSize: 12, color: '#a1a1aa', letterSpacing: 1 }}>
+                {editIndex !== null ? 'editing' : 'new doodle'}
+              </span>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {editIndex !== null && (
+                  <button onClick={() => deleteDoodle(editIndex)}
+                    style={{ ...btnGhost, color: '#dc2626', fontSize: 11 }}>delete</button>
+                )}
+                <button onClick={clearCanvas} style={btnGhost}>clear</button>
+                <button onClick={saveDoodle} style={{
+                  background: INK, color: '#fff', border: 'none',
+                  borderRadius: 8, padding: '8px 18px', fontSize: 14,
+                  cursor: 'pointer', fontFamily: 'inherit', letterSpacing: 0.5,
+                  fontWeight: 600,
+                }}>save</button>
+              </div>
+            </div>
+
+            {/* Canvas area */}
+            <div ref={containerRef} style={{
+              flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              padding: 24,
+            }}>
+              <div style={{
+                width: '100%', maxWidth: 400, aspectRatio: '1/1',
+                background: '#fff', borderRadius: 16,
+                boxShadow: `0 0 0 1px ${INK_LIGHT}, 0 8px 32px rgba(0,0,0,0.06)`,
+                overflow: 'hidden',
+              }}>
+                <canvas
+                  ref={canvasRef}
+                  width={800}
+                  height={800}
+                  style={{
+                    width: '100%', height: '100%',
+                    touchAction: 'none', cursor: 'crosshair',
+                    display: 'block',
+                  }}
+                  onPointerDown={startDraw}
+                  onPointerMove={draw}
+                  onPointerUp={endDraw}
+                  onPointerLeave={endDraw}
+                  onPointerCancel={endDraw}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // ── GALLERY VIEW ──
+      const galleryCols = doodles.length <= 4 ? 4
+        : doodles.length <= 9 ? 4
+        : doodles.length <= 16 ? 5
+        : doodles.length <= 36 ? 6
+        : 7;
+
+      return (
+        <div className="safe-top" style={{
+          height: '100%', background: '#fafaf9',
+          display: 'flex', flexDirection: 'column',
+          overflow: 'hidden',
+        }}>
+          {/* Header */}
+          <div style={{
+            padding: '20px 20px 4px', display: 'flex',
+            alignItems: 'center', justifyContent: 'space-between',
+            flexShrink: 0,
+          }}>
+            <button onClick={prevMonth} style={btnNav}>←</button>
+            <div style={{ textAlign: 'center' }}>
+              <h1 style={{
+                fontSize: 22, fontWeight: 700, color: '#27272a',
+                margin: 0, letterSpacing: 1,
+              }}>
+                {MONTHS[month].toUpperCase()}
+              </h1>
+              <span style={{ fontSize: 12, color: '#a1a1aa', letterSpacing: 2 }}>{year}</span>
+            </div>
+            <button onClick={nextMonth} style={btnNav}>→</button>
+          </div>
+
+          <div style={{ textAlign: 'center', padding: '6px 0 12px', flexShrink: 0 }}>
+            <span style={{ fontSize: 12, color: '#a1a1aa', letterSpacing: 1 }}>
+              {doodles.length} doodle{doodles.length !== 1 ? 's' : ''}
+            </span>
+          </div>
+
+          {/* Scrollable gallery */}
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: 60, color: '#a1a1aa', fontSize: 13 }}>
+              loading...
+            </div>
+          ) : (
+            <div style={{
+              flex: 1, overflow: 'auto', padding: '0 16px',
+              WebkitOverflowScrolling: 'touch',
+            }}>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${galleryCols}, 1fr)`,
+                gap: 10,
+                maxWidth: 420,
+                margin: '0 auto',
+                width: '100%',
+                paddingBottom: 16,
+              }}>
+                {doodles.map((doodle, i) => (
+                  <div key={`${doodle.ts}-${i}`} style={{ position: 'relative' }}>
+                    <button
+                      onClick={() => { setEditIndex(i); setView('draw'); }}
+                      style={{
+                        width: '100%', aspectRatio: '1/1',
+                        background: '#fff', border: 'none',
+                        borderRadius: 8, padding: 4, cursor: 'pointer',
+                        overflow: 'hidden', display: 'flex',
+                        alignItems: 'center', justifyContent: 'center',
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                      }}
+                    >
+                      <img src={doodle.data} alt="" style={{
+                        width: '88%', height: '88%',
+                        objectFit: 'contain', pointerEvents: 'none',
+                      }} />
+                    </button>
+                    {showDeleteConfirm === i ? (
+                      <div style={{
+                        position: 'absolute', inset: 0,
+                        background: 'rgba(250,250,249,0.92)',
+                        borderRadius: 8, display: 'flex', flexDirection: 'column',
+                        alignItems: 'center', justifyContent: 'center', gap: 6,
+                      }}>
+                        <button onClick={() => deleteDoodle(i)} style={{
+                          background: '#dc2626', color: '#fff',
+                          border: 'none', borderRadius: 4,
+                          padding: '4px 12px', fontSize: 12,
+                          cursor: 'pointer', fontFamily: 'inherit',
+                        }}>delete</button>
+                        <button onClick={() => setShowDeleteConfirm(null)} style={{
+                          background: 'none', border: 'none',
+                          fontSize: 11, color: '#a1a1aa',
+                          cursor: 'pointer', fontFamily: 'inherit',
+                        }}>cancel</button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(i); }}
+                        style={{
+                          position: 'absolute', top: 3, right: 3,
+                          background: 'rgba(250,250,249,0.8)',
+                          border: 'none', borderRadius: '50%',
+                          width: 20, height: 20, fontSize: 11, color: '#a1a1aa',
+                          cursor: 'pointer', display: 'flex',
+                          alignItems: 'center', justifyContent: 'center',
+                          opacity: 0.4,
+                        }}
+                      >×</button>
+                    )}
+                  </div>
+                ))}
+
+                {/* Add button */}
+                <button
+                  onClick={() => { setEditIndex(null); setView('draw'); }}
+                  style={{
+                    width: '100%', aspectRatio: '1/1',
+                    background: 'none', border: '2px dashed #d4d4d8',
+                    borderRadius: 8, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 28, color: '#d4d4d8',
+                  }}
+                >+</button>
+              </div>
+            </div>
+          )}
+
+          {/* Export bar */}
+          <div className="safe-bottom" style={{
+            padding: '12px 16px 8px',
+            maxWidth: 420, margin: '0 auto', width: '100%',
+            flexShrink: 0,
+          }}>
+            <button
+              onClick={exportWallpaper}
+              disabled={doodles.length === 0 || exporting}
+              style={{
+                width: '100%',
+                background: doodles.length > 0 ? INK : '#e4e4e7',
+                color: doodles.length > 0 ? '#fff' : '#a1a1aa',
+                border: 'none', borderRadius: 12,
+                padding: '16px 24px', fontSize: 15,
+                cursor: doodles.length > 0 ? 'pointer' : 'default',
+                fontFamily: 'inherit', letterSpacing: 1, fontWeight: 600,
+              }}
+            >
+              {exporting ? 'EXPORTING...' : 'EXPORT WALLPAPER'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const btnGhost = {
+      background: 'none', border: 'none', fontSize: 13,
+      color: '#71717a', cursor: 'pointer',
+      fontFamily: "'Courier New', Courier, monospace",
+      letterSpacing: 0.5, padding: '4px 8px',
+    };
+
+    const btnNav = {
+      background: 'none', border: '1px solid #e4e4e7',
+      borderRadius: 8, width: 40, height: 40,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      cursor: 'pointer', fontSize: 18, color: '#71717a',
+      fontFamily: "'Courier New', Courier, monospace",
+    };
+
+    // ── Mount ──
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+
+    // ── Register SW ──
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
