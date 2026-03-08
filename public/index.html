@@ -6,18 +6,21 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Motif" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="theme-color" content="#eeedf0" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
   <title>Motif</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;500;600&display=swap');
-
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body, #root {
       height: 100%; width: 100%;
       overflow: hidden;
-      background: #ffffff;
+      background: #eeedf0;
+      font-family: 'DM Mono', monospace;
+      color: #1c00c7;
       -webkit-tap-highlight-color: transparent;
       -webkit-touch-callout: none;
       -webkit-user-select: none;
@@ -28,20 +31,24 @@
     .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 12px); }
 
     @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+      from { opacity: 0; }
+      to { opacity: 1; }
     }
-    @keyframes breathe {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.04); }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.5); }
+      to { opacity: 1; transform: scale(1); }
     }
     @keyframes strokeDraw {
-      from { stroke-dashoffset: 400; }
+      from { stroke-dashoffset: 200; }
       to { stroke-dashoffset: 0; }
     }
-    @keyframes dotPulse {
-      0%, 100% { opacity: 0.3; }
-      50% { opacity: 0.7; }
+    @keyframes dotTap {
+      0% { transform: scale(1); opacity: 0.2; }
+      40% { transform: scale(3); opacity: 0.5; }
+      100% { transform: scale(1); opacity: 0; }
+    }
+    .dot-cell:active .dot-inner {
+      animation: dotTap 0.4s ease-out forwards;
     }
   </style>
 </head>
@@ -53,9 +60,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
 
   <script type="text/babel">
-    const { useState, useEffect, useRef, useCallback } = React;
+    const { useState, useEffect, useRef, useCallback, useMemo } = React;
 
-    // ── Storage (IndexedDB) ──
+    // ── IndexedDB ──
     const DB_NAME = 'motif';
     const DB_VER = 1;
     const STORE = 'doodles';
@@ -88,56 +95,22 @@
       });
     }
 
-    // ── Constants ──
-    const INK = '#4534d1';
-    const INK_20 = '#4534d133';
-    const INK_08 = '#4534d114';
-    const MONTHS = [
-      'January','February','March','April','May','June',
-      'July','August','September','October','November','December'
-    ];
+    // ── Colors ──
+    const BLUE = '#1c00c7';
+    const BG = '#eeedf0';
+    const WHITE = '#ffffff';
+    const LAVENDER = '#1c00c718';
     const WALLPAPER_BG = '#d4d4d8';
 
-    // ── Scribble SVG Components ──
-    function ScribblePlus({ size = 120, color = INK }) {
-      return (
-        <svg width={size} height={size} viewBox="0 0 120 120" fill="none">
-          <path
-            d="M 60 18 C 58 18, 61 30, 59 42 C 57 54, 62 66, 60 78 C 58 90, 61 98, 60 102"
-            stroke={color} strokeWidth="4" strokeLinecap="round" fill="none"
-            style={{ strokeDasharray: 400, animation: 'strokeDraw 1s ease-out forwards' }}
-          />
-          <path
-            d="M 18 60 C 18 58, 30 61, 42 59 C 54 57, 66 62, 78 60 C 90 58, 98 61, 102 60"
-            stroke={color} strokeWidth="4" strokeLinecap="round" fill="none"
-            style={{ strokeDasharray: 400, animation: 'strokeDraw 1s ease-out 0.3s forwards', strokeDashoffset: 400 }}
-          />
-        </svg>
-      );
-    }
+    // Grid config
+    const GRID_COLS = 9;
+    const TOTAL_SLOTS = 180; // plenty of room to grow
 
-    function ScribbleCircle({ size = 160, color = INK_20 }) {
-      return (
-        <svg width={size} height={size} viewBox="0 0 160 160" fill="none" style={{
-          position: 'absolute', top: '50%', left: '50%',
-          transform: 'translate(-50%, -50%)',
-          animation: 'breathe 4s ease-in-out infinite',
-        }}>
-          <path
-            d="M 80 20 C 110 18, 142 42, 140 80 C 138 118, 108 142, 80 140 C 52 138, 20 116, 22 80 C 24 44, 50 22, 80 20"
-            stroke={color} strokeWidth="2" strokeLinecap="round" fill="none"
-          />
-        </svg>
-      );
-    }
-
-    // ── Main App ──
+    // ── App ──
     function App() {
-      const now = new Date();
-      const [year, setYear] = useState(now.getFullYear());
-      const [month, setMonth] = useState(now.getMonth());
+      const year = new Date().getFullYear();
       const [doodles, setDoodles] = useState([]);
-      const [view, setView] = useState('gallery');
+      const [view, setView] = useState('garden');
       const [editIndex, setEditIndex] = useState(null);
       const [loading, setLoading] = useState(true);
       const [exporting, setExporting] = useState(false);
@@ -149,8 +122,9 @@
       const lastPos = useRef(null);
       const hasDrawn = useRef(false);
 
-      const storageKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+      const storageKey = `${year}`;
 
+      // ── Data ──
       useEffect(() => {
         let cancelled = false;
         (async () => {
@@ -171,7 +145,7 @@
 
       const saveDoodle = useCallback(async () => {
         const canvas = canvasRef.current;
-        if (!canvas || !hasDrawn.current) { setView('gallery'); return; }
+        if (!canvas || !hasDrawn.current) { setView('garden'); return; }
         const dataUrl = canvas.toDataURL('image/png');
         let updated;
         if (editIndex !== null) {
@@ -182,13 +156,13 @@
         }
         await persist(updated);
         setEditIndex(null);
-        setView('gallery');
+        setView('garden');
       }, [doodles, editIndex, persist]);
 
       const deleteDoodle = useCallback(async (index) => {
         await persist(doodles.filter((_, i) => i !== index));
         setShowDeleteConfirm(null);
-        if (view === 'draw') { setEditIndex(null); setView('gallery'); }
+        if (view === 'draw') { setEditIndex(null); setView('garden'); }
       }, [doodles, persist, view]);
 
       // ── Drawing ──
@@ -213,7 +187,7 @@
         const ctx = canvasRef.current.getContext('2d');
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = INK;
+        ctx.fillStyle = BLUE;
         ctx.fill();
       };
 
@@ -225,7 +199,7 @@
         ctx.beginPath();
         ctx.moveTo(lastPos.current.x, lastPos.current.y);
         ctx.lineTo(pos.x, pos.y);
-        ctx.strokeStyle = INK;
+        ctx.strokeStyle = BLUE;
         ctx.lineWidth = 5;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -257,13 +231,7 @@
         hasDrawn.current = true;
       };
 
-      const prevMonth = () => {
-        if (month === 0) { setMonth(11); setYear(y => y - 1); } else setMonth(m => m - 1);
-      };
-      const nextMonth = () => {
-        if (month === 11) { setMonth(0); setYear(y => y + 1); } else setMonth(m => m + 1);
-      };
-
+      // ── Export ──
       function computeLayout(count) {
         if (count === 0) return { cols: 5, rows: 1 };
         let best = 5, bestS = Infinity;
@@ -284,12 +252,12 @@
         const ctx = off.getContext('2d');
         ctx.fillStyle = WALLPAPER_BG;
         ctx.fillRect(0, 0, W, H);
-        const top = H * 0.26, bot = H * 0.12, side = 50;
-        const aW = W - side * 2, aH = H - top - bot;
+        const topOff = H * 0.26, botPad = H * 0.12, sidePad = 50;
+        const aW = W - sidePad * 2, aH = H - topOff - botPad;
         const { cols, rows } = computeLayout(doodles.length);
         const cs = Math.min(aW / cols, aH / rows);
         const gW = cs * cols, gH = cs * rows;
-        const sx = (W - gW) / 2, sy = top + (aH - gH) / 2;
+        const sx = (W - gW) / 2, sy = topOff + (aH - gH) / 2;
         let loaded = 0;
         doodles.forEach((d, i) => {
           const img = new Image();
@@ -298,7 +266,7 @@
             ctx.drawImage(img, sx + (i % cols) * cs + pad, sy + Math.floor(i / cols) * cs + pad, cs - pad * 2, cs - pad * 2);
             if (++loaded === doodles.length) {
               const a = document.createElement('a');
-              a.download = `motif-${MONTHS[month].toLowerCase()}-${year}.png`;
+              a.download = `motif-${year}.png`;
               a.href = off.toDataURL('image/png');
               a.click();
               setExporting(false);
@@ -307,55 +275,71 @@
           img.onerror = () => { if (++loaded === doodles.length) setExporting(false); };
           img.src = d.data;
         });
-      }, [doodles, month, year]);
+      }, [doodles, year]);
 
-      // ════════════════════
-      // DRAW VIEW
-      // ════════════════════
+      // How many total grid slots to show
+      const gridTotal = useMemo(() => {
+        // Always show at least a few rows of dots past the last motif
+        const minSlots = Math.max(TOTAL_SLOTS, doodles.length + GRID_COLS * 3);
+        // Round up to fill the row
+        return Math.ceil(minSlots / GRID_COLS) * GRID_COLS;
+      }, [doodles.length]);
+
+
+      // ════════════════════════════════
+      //  DRAW VIEW
+      // ════════════════════════════════
       if (view === 'draw') {
         return (
           <div className="safe-top safe-bottom" style={{
-            position: 'fixed', inset: 0, background: '#ffffff',
+            position: 'fixed', inset: 0, background: WHITE,
             display: 'flex', flexDirection: 'column',
+            alignItems: 'center',
           }}>
+            {/* Top bar */}
             <div style={{
               display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              padding: '12px 20px', minHeight: 48,
+              padding: '8px 20px', minHeight: 52, flexShrink: 0,
+              width: '100%', maxWidth: 440,
             }}>
-              <button onClick={() => { setEditIndex(null); setView('gallery'); }}
-                style={{
-                  background: 'none', border: 'none', fontSize: 17,
-                  color: INK, cursor: 'pointer', padding: '4px 0',
-                  fontFamily: "'Caveat', cursive", fontWeight: 500,
-                }}>cancel</button>
-              <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+              <button onClick={() => { setEditIndex(null); setView('garden'); }} style={{
+                background: LAVENDER, border: 'none',
+                borderRadius: 12, padding: '10px 20px', fontSize: 13,
+                fontWeight: 400, fontFamily: "'DM Mono', monospace",
+                color: BLUE, cursor: 'pointer', minHeight: 40,
+              }}>cancel</button>
+
+              <div style={{ display: 'flex', gap: 8 }}>
                 {editIndex !== null && (
-                  <button onClick={() => deleteDoodle(editIndex)}
-                    style={{
-                      background: 'none', border: 'none', fontSize: 15,
-                      color: '#ccc', cursor: 'pointer', padding: '4px 0',
-                      fontFamily: "'Caveat', cursive",
-                    }}>delete</button>
+                  <button onClick={() => deleteDoodle(editIndex)} style={{
+                    background: LAVENDER, border: 'none',
+                    borderRadius: 12, padding: '10px 20px', fontSize: 13,
+                    fontWeight: 400, fontFamily: "'DM Mono', monospace",
+                    color: BLUE, cursor: 'pointer', minHeight: 40, opacity: 0.5,
+                  }}>delete</button>
                 )}
-                <button onClick={clearCanvas}
-                  style={{
-                    background: 'none', border: 'none', fontSize: 15,
-                    color: '#ccc', cursor: 'pointer', padding: '4px 0',
-                    fontFamily: "'Caveat', cursive",
-                  }}>clear</button>
+                <button onClick={clearCanvas} style={{
+                  background: LAVENDER, border: 'none',
+                  borderRadius: 12, padding: '10px 20px', fontSize: 13,
+                  fontWeight: 400, fontFamily: "'DM Mono', monospace",
+                  color: BLUE, cursor: 'pointer', minHeight: 40, opacity: 0.5,
+                }}>clear</button>
               </div>
             </div>
 
+            {/* Canvas */}
             <div style={{
               flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              padding: '8px 24px 0',
+              width: '100%', maxWidth: 440, padding: '0 20px',
               opacity: canvasReady ? 1 : 0, transition: 'opacity 0.3s ease',
             }}>
               <div style={{
-                width: '100%', maxWidth: 400, aspectRatio: '1/1',
-                background: '#ffffff', borderRadius: 4,
-                border: `1px solid ${INK_08}`,
+                width: '100%', aspectRatio: '1 / 1',
+                background: WHITE,
+                borderRadius: 20,
+                border: `1.5px solid ${BLUE}15`,
                 overflow: 'hidden',
+                boxShadow: '0 2px 12px rgba(28, 0, 199, 0.04)',
               }}>
                 <canvas
                   ref={canvasRef} width={800} height={800}
@@ -372,204 +356,168 @@
               </div>
             </div>
 
+            {/* Done */}
             <div style={{
               display: 'flex', justifyContent: 'flex-end',
-              padding: '16px 28px 20px',
+              padding: '12px 20px 16px', flexShrink: 0,
+              width: '100%', maxWidth: 440,
             }}>
               <button onClick={saveDoodle} style={{
-                background: INK, color: '#ffffff', border: 'none',
-                borderRadius: 28, padding: '14px 36px',
-                fontSize: 17, cursor: 'pointer',
-                fontFamily: "'Caveat', cursive",
-                fontWeight: 600, letterSpacing: 1,
-                boxShadow: `0 4px 20px ${INK_20}`,
-                transition: 'transform 0.15s ease',
+                background: BLUE, color: WHITE, border: 'none',
+                borderRadius: 16, padding: '14px 44px', fontSize: 15,
+                fontWeight: 500, fontFamily: "'DM Mono', monospace",
+                cursor: 'pointer', minHeight: 48,
               }}
-              onTouchStart={(e) => { e.currentTarget.style.transform = 'scale(0.95)'; }}
+              onTouchStart={(e) => { e.currentTarget.style.transform = 'scale(0.96)'; }}
               onTouchEnd={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
-              >done</button>
+              >Done</button>
             </div>
           </div>
         );
       }
 
-      // ════════════════════
-      // GALLERY VIEW
-      // ════════════════════
-      const isEmpty = !loading && doodles.length === 0;
-      const galleryCols = doodles.length <= 4 ? 3
-        : doodles.length <= 9 ? 4
-        : doodles.length <= 20 ? 5
-        : doodles.length <= 42 ? 6 : 7;
 
+      // ════════════════════════════════
+      //  GARDEN VIEW (dot grid)
+      // ════════════════════════════════
       return (
-        <div className="safe-top" style={{
-          height: '100%', background: '#ffffff',
-          display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        <div className="safe-top safe-bottom" style={{
+          height: '100%', background: BG,
+          display: 'flex', flexDirection: 'column',
+          overflow: 'hidden', alignItems: 'center',
         }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '20px 24px 0', flexShrink: 0,
-          }}>
-            <button onClick={prevMonth} style={navBtn}>‹</button>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{
-                fontFamily: "'Caveat', cursive", fontSize: 28, fontWeight: 600,
-                color: '#1a1a1a', lineHeight: 1.1,
-              }}>{MONTHS[month]}</div>
-              <div style={{
-                fontFamily: "'Caveat', cursive", fontSize: 15, color: '#bbb',
-                letterSpacing: 2, marginTop: 2,
-              }}>{year}</div>
-            </div>
-            <button onClick={nextMonth} style={navBtn}>›</button>
+          {/* Year pill */}
+          <div style={{ padding: '16px 0 16px', flexShrink: 0 }}>
+            <div style={{
+              background: BLUE, color: WHITE,
+              borderRadius: 20, padding: '8px 28px',
+              fontFamily: "'DM Mono', monospace",
+              fontSize: 14, fontWeight: 500,
+              letterSpacing: 1,
+            }}>{year}</div>
           </div>
 
+          {/* Loading */}
           {loading ? (
             <div style={{
               flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}>
-              <div style={{
-                width: 6, height: 6, borderRadius: '50%', background: INK,
-                animation: 'dotPulse 1.5s ease-in-out infinite',
-              }} />
-            </div>
-          ) : isEmpty ? (
-            <div style={{
-              flex: 1, display: 'flex', flexDirection: 'column',
-              alignItems: 'center', justifyContent: 'center',
-              padding: '0 40px', animation: 'fadeIn 0.6s ease-out',
-            }}>
-              <button
-                onClick={() => { setEditIndex(null); setView('draw'); }}
-                style={{
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  position: 'relative', width: 160, height: 160,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  marginBottom: 32,
-                }}
-              >
-                <ScribbleCircle />
-                <ScribblePlus />
-              </button>
-              <p style={{
-                fontFamily: "'Caveat', cursive", fontSize: 22, color: '#1a1a1a',
-                textAlign: 'center', lineHeight: 1.4, marginBottom: 8,
-              }}>sketch a memory</p>
-              <p style={{
-                fontFamily: "'Caveat', cursive", fontSize: 16, color: '#bbb',
-                textAlign: 'center', lineHeight: 1.5,
-              }}>one small drawing at a time</p>
+              <span style={{ fontSize: 13, color: BLUE, opacity: 0.3 }}>...</span>
             </div>
           ) : (
             <React.Fragment>
-              <div style={{ textAlign: 'center', padding: '12px 0 8px', flexShrink: 0 }}>
-                <span style={{
-                  fontFamily: "'Caveat', cursive", fontSize: 14, color: '#ccc',
-                }}>{doodles.length} motif{doodles.length !== 1 ? 's' : ''}</span>
-              </div>
-
+              {/* The grid */}
               <div style={{
-                flex: 1, overflow: 'auto', padding: '0 20px',
+                flex: 1, overflow: 'auto', width: '100%',
                 WebkitOverflowScrolling: 'touch',
+                display: 'flex', justifyContent: 'center',
               }}>
                 <div style={{
                   display: 'grid',
-                  gridTemplateColumns: `repeat(${galleryCols}, 1fr)`,
-                  gap: 12, maxWidth: 420, margin: '0 auto', width: '100%',
-                  paddingBottom: 16,
+                  gridTemplateColumns: `repeat(${GRID_COLS}, 1fr)`,
+                  gap: 2,
+                  width: '100%', maxWidth: 400,
+                  padding: '0 24px 24px',
+                  alignContent: 'start',
                 }}>
-                  {doodles.map((doodle, i) => (
-                    <div key={`${doodle.ts}-${i}`} style={{
-                      position: 'relative',
-                      animation: `fadeIn 0.3s ease-out ${Math.min(i * 0.03, 0.5)}s both`,
-                    }}>
-                      <button
-                        onClick={() => { setEditIndex(i); setView('draw'); }}
+                  {Array.from({ length: gridTotal }, (_, i) => {
+                    const hasDoodle = i < doodles.length;
+
+                    if (hasDoodle) {
+                      // ── Filled slot: motif thumbnail ──
+                      return (
+                        <div key={i} style={{ position: 'relative' }}>
+                          <button
+                            onClick={() => { setEditIndex(i); setView('draw'); }}
+                            style={{
+                              width: '100%', aspectRatio: '1 / 1',
+                              background: 'none', border: 'none',
+                              borderRadius: 0, padding: 0, cursor: 'pointer',
+                              overflow: 'visible', display: 'flex',
+                              alignItems: 'center', justifyContent: 'center',
+                              animation: `popIn 0.3s ease-out ${Math.min(i * 0.02, 0.5)}s both`,
+                            }}
+                          >
+                            <img src={doodles[i].data} alt="" style={{
+                              width: '90%', height: '90%',
+                              objectFit: 'contain', pointerEvents: 'none',
+                            }} />
+                          </button>
+
+                          {showDeleteConfirm === i && (
+                            <div style={{
+                              position: 'absolute', inset: -4,
+                              background: 'rgba(238,237,240,0.96)',
+                              borderRadius: 12, display: 'flex', flexDirection: 'column',
+                              alignItems: 'center', justifyContent: 'center', gap: 4,
+                              zIndex: 10,
+                            }}>
+                              <button onClick={() => deleteDoodle(i)} style={{
+                                background: BLUE, color: WHITE, border: 'none',
+                                borderRadius: 8, padding: '4px 12px', fontSize: 10,
+                                fontWeight: 500, fontFamily: "'DM Mono', monospace",
+                                cursor: 'pointer',
+                              }}>delete</button>
+                              <button onClick={() => setShowDeleteConfirm(null)} style={{
+                                background: 'none', border: 'none',
+                                fontSize: 9, color: BLUE, opacity: 0.4,
+                                cursor: 'pointer', fontFamily: "'DM Mono', monospace",
+                              }}>keep</button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    // ── Empty slot: dot with tap animation ──
+                    return (
+                      <div
+                        key={i}
+                        className="dot-cell"
+                        onClick={() => { setEditIndex(null); setView('draw'); }}
                         style={{
-                          width: '100%', aspectRatio: '1/1',
-                          background: '#ffffff', border: 'none',
-                          borderRadius: 6, padding: 3, cursor: 'pointer',
-                          overflow: 'hidden', display: 'flex',
-                          alignItems: 'center', justifyContent: 'center',
-                          boxShadow: '0 1px 4px rgba(0,0,0,0.04), 0 0 0 0.5px rgba(0,0,0,0.04)',
+                          width: '100%', aspectRatio: '1 / 1',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          cursor: 'pointer',
                         }}
                       >
-                        <img src={doodle.data} alt="" style={{
-                          width: '86%', height: '86%',
-                          objectFit: 'contain', pointerEvents: 'none',
+                        <div className="dot-inner" style={{
+                          width: 4, height: 4, borderRadius: '50%',
+                          background: BLUE, opacity: 0.2,
                         }} />
-                      </button>
-                      {showDeleteConfirm === i ? (
-                        <div style={{
-                          position: 'absolute', inset: 0,
-                          background: 'rgba(255,255,255,0.9)',
-                          borderRadius: 6, display: 'flex', flexDirection: 'column',
-                          alignItems: 'center', justifyContent: 'center', gap: 6,
-                          backdropFilter: 'blur(4px)',
-                        }}>
-                          <button onClick={() => deleteDoodle(i)} style={{
-                            background: '#ff3b30', color: '#fff',
-                            border: 'none', borderRadius: 14,
-                            padding: '5px 14px', fontSize: 13,
-                            cursor: 'pointer', fontFamily: "'Caveat', cursive",
-                          }}>delete</button>
-                          <button onClick={() => setShowDeleteConfirm(null)} style={{
-                            background: 'none', border: 'none',
-                            fontSize: 12, color: '#bbb',
-                            cursor: 'pointer', fontFamily: "'Caveat', cursive",
-                          }}>keep</button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(i); }}
-                          style={{
-                            position: 'absolute', top: -4, right: -4,
-                            background: '#fff', border: 'none', borderRadius: '50%',
-                            width: 20, height: 20, fontSize: 12, color: '#ccc',
-                            cursor: 'pointer', display: 'flex',
-                            alignItems: 'center', justifyContent: 'center',
-                            boxShadow: '0 1px 4px rgba(0,0,0,0.08)',
-                            opacity: 0.5,
-                          }}
-                        >×</button>
-                      )}
-                    </div>
-                  ))}
-
-                  <button
-                    onClick={() => { setEditIndex(null); setView('draw'); }}
-                    style={{
-                      width: '100%', aspectRatio: '1/1',
-                      background: 'none', border: 'none', borderRadius: 6,
-                      cursor: 'pointer', display: 'flex',
-                      alignItems: 'center', justifyContent: 'center', padding: 0,
-                    }}
-                  >
-                    <svg width="32" height="32" viewBox="0 0 40 40" fill="none">
-                      <path d="M 20 8 C 19 8, 20.5 14, 20 20 C 19.5 26, 20.5 31, 20 32"
-                        stroke={INK_20} strokeWidth="2.5" strokeLinecap="round" />
-                      <path d="M 8 20 C 8 19, 14 20.5, 20 20 C 26 19.5, 31 20.5, 32 20"
-                        stroke={INK_20} strokeWidth="2.5" strokeLinecap="round" />
-                    </svg>
-                  </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="safe-bottom" style={{
-                padding: '12px 24px 8px', flexShrink: 0,
-                maxWidth: 420, margin: '0 auto', width: '100%',
+              {/* Bottom bar */}
+              <div style={{
+                padding: '8px 20px 4px', flexShrink: 0,
+                width: '100%', maxWidth: 400,
+                display: 'flex', alignItems: 'center',
+                justifyContent: 'space-between',
               }}>
+                <span style={{
+                  fontSize: 11, color: BLUE, opacity: 0.3,
+                  fontFamily: "'DM Mono', monospace",
+                }}>{doodles.length} motif{doodles.length !== 1 ? 's' : ''}</span>
+
                 <button
                   onClick={exportWallpaper}
-                  disabled={exporting}
+                  disabled={doodles.length === 0 || exporting}
                   style={{
-                    width: '100%', background: '#ffffff', color: INK,
-                    border: `1.5px solid ${INK_20}`, borderRadius: 28,
-                    padding: '14px 24px', fontSize: 16,
-                    cursor: 'pointer', fontFamily: "'Caveat', cursive",
-                    fontWeight: 600, letterSpacing: 0.5,
+                    background: doodles.length > 0 ? BLUE : LAVENDER,
+                    color: doodles.length > 0 ? WHITE : BLUE,
+                    border: 'none', borderRadius: 14,
+                    padding: '10px 22px', fontSize: 12,
+                    fontWeight: 500, fontFamily: "'DM Mono', monospace",
+                    cursor: doodles.length > 0 ? 'pointer' : 'default',
+                    minHeight: 40,
+                    opacity: doodles.length > 0 ? (exporting ? 0.5 : 1) : 0.4,
                   }}
+                  onTouchStart={(e) => { if (doodles.length > 0 && !exporting) e.currentTarget.style.transform = 'scale(0.96)'; }}
+                  onTouchEnd={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
                 >{exporting ? 'exporting...' : 'export wallpaper'}</button>
               </div>
             </React.Fragment>
@@ -577,14 +525,6 @@
         </div>
       );
     }
-
-    const navBtn = {
-      background: 'none', border: 'none',
-      width: 44, height: 44,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      cursor: 'pointer', fontSize: 28, color: '#ccc',
-      fontFamily: "'Caveat', cursive", borderRadius: '50%',
-    };
 
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

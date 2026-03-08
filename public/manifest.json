@@ -3,8 +3,8 @@
   "short_name": "Motif",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#eeedf0",
+  "theme_color": "#eeedf0",
   "icons": [
     {
       "src": "/icon-192.png",
