@@ -109,9 +109,9 @@
     // ── App ──
     function App() {
       const year = new Date().getFullYear();
-      const [doodles, setDoodles] = useState([]);
+      const [doodles, setDoodles] = useState({}); // { slotIndex: { data, ts } }
       const [view, setView] = useState('garden');
-      const [editIndex, setEditIndex] = useState(null);
+      const [activeSlot, setActiveSlot] = useState(null); // which grid slot we're drawing into
       const [loading, setLoading] = useState(true);
       const [exporting, setExporting] = useState(false);
       const [showDeleteConfirm, setShowDeleteConfirm] = useState(null);
@@ -123,6 +123,7 @@
       const hasDrawn = useRef(false);
 
       const storageKey = `${year}`;
+      const doodleCount = Object.keys(doodles).length;
 
       // ── Data ──
       useEffect(() => {
@@ -131,8 +132,8 @@
           setLoading(true);
           try {
             const data = await dbGet(storageKey);
-            if (!cancelled) setDoodles(data || []);
-          } catch { if (!cancelled) setDoodles([]); }
+            if (!cancelled) setDoodles(data || {});
+          } catch { if (!cancelled) setDoodles({}); }
           if (!cancelled) setLoading(false);
         })();
         return () => { cancelled = true; };
@@ -145,24 +146,20 @@
 
       const saveDoodle = useCallback(async () => {
         const canvas = canvasRef.current;
-        if (!canvas || !hasDrawn.current) { setView('garden'); return; }
+        if (!canvas || !hasDrawn.current || activeSlot === null) { setView('garden'); return; }
         const dataUrl = canvas.toDataURL('image/png');
-        let updated;
-        if (editIndex !== null) {
-          updated = [...doodles];
-          updated[editIndex] = { data: dataUrl, ts: Date.now() };
-        } else {
-          updated = [...doodles, { data: dataUrl, ts: Date.now() }];
-        }
+        const updated = { ...doodles, [activeSlot]: { data: dataUrl, ts: Date.now() } };
         await persist(updated);
-        setEditIndex(null);
+        setActiveSlot(null);
         setView('garden');
-      }, [doodles, editIndex, persist]);
+      }, [doodles, activeSlot, persist]);
 
-      const deleteDoodle = useCallback(async (index) => {
-        await persist(doodles.filter((_, i) => i !== index));
+      const deleteDoodle = useCallback(async (slot) => {
+        const updated = { ...doodles };
+        delete updated[slot];
+        await persist(updated);
         setShowDeleteConfirm(null);
-        if (view === 'draw') { setEditIndex(null); setView('garden'); }
+        if (view === 'draw') { setActiveSlot(null); setView('garden'); }
       }, [doodles, persist, view]);
 
       // ── Drawing ──
@@ -214,16 +211,16 @@
           const ctx = canvasRef.current.getContext('2d');
           hasDrawn.current = false;
           ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-          if (editIndex !== null && doodles[editIndex]) {
+          if (activeSlot !== null && doodles[activeSlot]) {
             const img = new Image();
             img.onload = () => { ctx.drawImage(img, 0, 0); hasDrawn.current = false; };
-            img.src = doodles[editIndex].data;
+            img.src = doodles[activeSlot].data;
           }
           setTimeout(() => setCanvasReady(true), 50);
         } else {
           setCanvasReady(false);
         }
-      }, [view, editIndex]);
+      }, [view, activeSlot]);
 
       const clearCanvas = () => {
         const ctx = canvasRef.current.getContext('2d');
@@ -244,7 +241,8 @@
       }
 
       const exportWallpaper = useCallback(() => {
-        if (doodles.length === 0) return;
+        const entries = Object.values(doodles);
+        if (entries.length === 0) return;
         setExporting(true);
         const W = 1170, H = 2532;
         const off = document.createElement('canvas');
@@ -254,17 +252,17 @@
         ctx.fillRect(0, 0, W, H);
         const topOff = H * 0.26, botPad = H * 0.12, sidePad = 50;
         const aW = W - sidePad * 2, aH = H - topOff - botPad;
-        const { cols, rows } = computeLayout(doodles.length);
+        const { cols, rows } = computeLayout(entries.length);
         const cs = Math.min(aW / cols, aH / rows);
         const gW = cs * cols, gH = cs * rows;
         const sx = (W - gW) / 2, sy = topOff + (aH - gH) / 2;
         let loaded = 0;
-        doodles.forEach((d, i) => {
+        entries.forEach((d, i) => {
           const img = new Image();
           img.onload = () => {
             const pad = cs * 0.12;
             ctx.drawImage(img, sx + (i % cols) * cs + pad, sy + Math.floor(i / cols) * cs + pad, cs - pad * 2, cs - pad * 2);
-            if (++loaded === doodles.length) {
+            if (++loaded === entries.length) {
               const a = document.createElement('a');
               a.download = `motif-${year}.png`;
               a.href = off.toDataURL('image/png');
@@ -272,18 +270,16 @@
               setExporting(false);
             }
           };
-          img.onerror = () => { if (++loaded === doodles.length) setExporting(false); };
+          img.onerror = () => { if (++loaded === entries.length) setExporting(false); };
           img.src = d.data;
         });
       }, [doodles, year]);
 
       // How many total grid slots to show
       const gridTotal = useMemo(() => {
-        // Always show at least a few rows of dots past the last motif
-        const minSlots = Math.max(TOTAL_SLOTS, doodles.length + GRID_COLS * 3);
-        // Round up to fill the row
+        const minSlots = Math.max(TOTAL_SLOTS, doodleCount + GRID_COLS * 3);
         return Math.ceil(minSlots / GRID_COLS) * GRID_COLS;
-      }, [doodles.length]);
+      }, [doodleCount]);
 
 
       // ════════════════════════════════
@@ -302,7 +298,7 @@
               padding: '8px 20px', minHeight: 52, flexShrink: 0,
               width: '100%', maxWidth: 440,
             }}>
-              <button onClick={() => { setEditIndex(null); setView('garden'); }} style={{
+              <button onClick={() => { setActiveSlot(null); setView('garden'); }} style={{
                 background: LAVENDER, border: 'none',
                 borderRadius: 12, padding: '10px 20px', fontSize: 13,
                 fontWeight: 400, fontFamily: "'DM Mono', monospace",
@@ -310,8 +306,8 @@
               }}>cancel</button>
 
               <div style={{ display: 'flex', gap: 8 }}>
-                {editIndex !== null && (
-                  <button onClick={() => deleteDoodle(editIndex)} style={{
+                {activeSlot !== null && doodles[activeSlot] && (
+                  <button onClick={() => deleteDoodle(activeSlot)} style={{
                     background: LAVENDER, border: 'none',
                     borderRadius: 12, padding: '10px 20px', fontSize: 13,
                     fontWeight: 400, fontFamily: "'DM Mono', monospace",
@@ -421,21 +417,21 @@
                   alignContent: 'start',
                 }}>
                   {Array.from({ length: gridTotal }, (_, i) => {
-                    const hasDoodle = i < doodles.length;
+                    const hasDoodle = !!doodles[i];
 
                     if (hasDoodle) {
                       // ── Filled slot: motif thumbnail ──
                       return (
                         <div key={i} style={{ position: 'relative' }}>
                           <button
-                            onClick={() => { setEditIndex(i); setView('draw'); }}
+                            onClick={() => { setActiveSlot(i); setView('draw'); }}
                             style={{
                               width: '100%', aspectRatio: '1 / 1',
                               background: 'none', border: 'none',
                               borderRadius: 0, padding: 0, cursor: 'pointer',
                               overflow: 'visible', display: 'flex',
                               alignItems: 'center', justifyContent: 'center',
-                              animation: `popIn 0.3s ease-out ${Math.min(i * 0.02, 0.5)}s both`,
+                              animation: `popIn 0.3s ease-out both`,
                             }}
                           >
                             <img src={doodles[i].data} alt="" style={{
@@ -469,12 +465,12 @@
                       );
                     }
 
-                    // ── Empty slot: dot with tap animation ──
+                    // ── Empty slot: dot ──
                     return (
                       <div
                         key={i}
                         className="dot-cell"
-                        onClick={() => { setEditIndex(null); setView('draw'); }}
+                        onClick={() => { setActiveSlot(i); setView('draw'); }}
                         style={{
                           width: '100%', aspectRatio: '1 / 1',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -501,22 +497,22 @@
                 <span style={{
                   fontSize: 11, color: BLUE, opacity: 0.3,
                   fontFamily: "'DM Mono', monospace",
-                }}>{doodles.length} motif{doodles.length !== 1 ? 's' : ''}</span>
+                }}>{doodleCount} motif{doodleCount !== 1 ? 's' : ''}</span>
 
                 <button
                   onClick={exportWallpaper}
-                  disabled={doodles.length === 0 || exporting}
+                  disabled={doodleCount === 0 || exporting}
                   style={{
-                    background: doodles.length > 0 ? BLUE : LAVENDER,
-                    color: doodles.length > 0 ? WHITE : BLUE,
+                    background: doodleCount > 0 ? BLUE : LAVENDER,
+                    color: doodleCount > 0 ? WHITE : BLUE,
                     border: 'none', borderRadius: 14,
                     padding: '10px 22px', fontSize: 12,
                     fontWeight: 500, fontFamily: "'DM Mono', monospace",
-                    cursor: doodles.length > 0 ? 'pointer' : 'default',
+                    cursor: doodleCount > 0 ? 'pointer' : 'default',
                     minHeight: 40,
-                    opacity: doodles.length > 0 ? (exporting ? 0.5 : 1) : 0.4,
+                    opacity: doodleCount > 0 ? (exporting ? 0.5 : 1) : 0.4,
                   }}
-                  onTouchStart={(e) => { if (doodles.length > 0 && !exporting) e.currentTarget.style.transform = 'scale(0.96)'; }}
+                  onTouchStart={(e) => { if (doodleCount > 0 && !exporting) e.currentTarget.style.transform = 'scale(0.96)'; }}
                   onTouchEnd={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
                 >{exporting ? 'exporting...' : 'export wallpaper'}</button>
               </div>

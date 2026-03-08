@@ -1,4 +1,4 @@
-const CACHE_NAME = 'motif-v4';
+const CACHE_NAME = 'motif-v5';
 const URLS_TO_CACHE = ['/'];
 
 self.addEventListener('install', (e) => {
